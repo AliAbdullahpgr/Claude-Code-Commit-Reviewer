@@ -403,6 +403,3 @@ MIT — use it, modify it, ship it.
 ## 🙏 Acknowledgments
 
 Built with [Claude Code](https://claude.ai/code) by Anthropic.
-
-#   C l a u d e - C o d e - C o m m i t - R e v i e w e r  
- 
