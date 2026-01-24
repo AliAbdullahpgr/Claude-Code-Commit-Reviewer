@@ -1,0 +1,31 @@
+# Claude Code Review Configuration Example
+# Copy this to .reviewrc in your repo root or home directory
+
+# Custom rules to add to the review prompt
+# These are added as additional focus areas for the reviewer
+CUSTOM_RULES="Focus on React hooks dependencies, TypeScript strict mode, and async/await error handling"
+
+# Skip patterns (pipe-separated)
+# These files/directories will be excluded from the diff
+SKIP_PATTERNS="*.lock|package-lock.json|yarn.lock|pnpm-lock.yaml|*.min.js|*.min.css|dist/*|build/*|coverage/*|.next/*|node_modules/*|vendor/*|target/*"
+
+# Max diff size before warning (bytes)
+# Reviews of diffs larger than this will prompt for confirmation
+# Default: 100000 (100KB)
+MAX_DIFF_SIZE=100000
+
+# Language-specific examples:
+
+# Frontend (React/TypeScript)
+# CUSTOM_RULES="Focus on React hooks dependencies, prop-types, accessibility, and bundle size impact"
+
+# Backend (Python)
+# CUSTOM_RULES="Focus on type hints, SQL injection risks, async/await patterns, and error handling"
+# SKIP_PATTERNS="*.lock|venv/*|__pycache__/*|*.pyc|.pytest_cache/*"
+
+# Backend (Go)
+# CUSTOM_RULES="Focus on error handling, goroutine leaks, and idiomatic Go patterns"
+# SKIP_PATTERNS="vendor/*|*.sum|*.mod"
+
+# Mobile (React Native)
+# CUSTOM_RULES="Focus on platform-specific code, performance optimizations, and memory leaks"

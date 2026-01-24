@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+
+# Example Git pre-push hook
+# This will run a code review before pushing to remote
+
+# To install:
+# cp hooks/pre-push.example .git/hooks/pre-push
+# chmod +x .git/hooks/pre-push
+
+set -e
+
+echo "Running pre-push code review..."
+
+# Get the commits we're about to push
+REMOTE="$1"
+URL="$2"
+
+# Read from stdin (commit info)
+while read local_ref local_sha remote_ref remote_sha
+do
+  if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+    # Branch deletion, skip
+    continue
+  fi
+
+  if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+    # New branch, review all commits
+    RANGE="$local_sha"
+  else
+    # Existing branch, review new commits
+    RANGE="$remote_sha..$local_sha"
+  fi
+
+  # Run review (suppress status messages with --quiet)
+  echo "Reviewing commits: $RANGE"
+
+  if ! review_claude_code "$RANGE" --quiet; then
+    echo ""
+    echo "Review completed. Check output above."
+    echo ""
+    read -p "Push anyway? (y/n) " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+      echo "Push cancelled."
+      exit 1
+    fi
+  fi
+done
+
+exit 0

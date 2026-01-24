@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+VERSION="2.0.0"
+
+# Colors
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+# Configuration
+MAX_DIFF_SIZE=${REVIEW_MAX_DIFF_SIZE:-100000}
+CONFIG_FILE="${REVIEW_CONFIG_FILE:-.reviewrc}"
+CUSTOM_RULES=""
+SKIP_PATTERNS="*.lock|package-lock.json|yarn.lock|pnpm-lock.yaml|*.min.js|*.min.css|dist/*|build/*|coverage/*"
+
+# Load config if exists
+if [ -f "$CONFIG_FILE" ]; then
+  source "$CONFIG_FILE"
+fi
+
+# Functions
+show_usage() {
+  cat << EOF
+review_claude_code v${VERSION}
+A CLI tool that uses Claude Code to review git changes
+
+Usage: review_claude_code [OPTIONS] [COMMIT_RANGE]
+
+Options:
+  -h, --help              Show this help message
+  -v, --version           Show version
+  -s, --staged            Review staged changes instead of last commit
+  -d, --dry-run           Show what would be reviewed without calling Claude
+  -q, --quiet             Suppress status messages, only show review
+  --no-cache              Disable review caching (if implemented)
+  --config=FILE           Use custom config file
+  --format=FORMAT         Output format: text|json|markdown (default: text)
+
+Examples:
+  review_claude_code                    # Review last commit (HEAD~1..HEAD)
+  review_claude_code --staged           # Review staged changes
+  review_claude_code main               # Compare current branch against main
+  review_claude_code abc123             # Review specific commit
+  review_claude_code HEAD~3..HEAD       # Review last 3 commits
+
+Configuration:
+  Create a .reviewrc file in your repo or home directory:
+
+  CUSTOM_RULES="Focus on React hooks and TypeScript types"
+  SKIP_PATTERNS="*.lock|dist/*|build/*"
+  MAX_DIFF_SIZE=200000
+
+Security Warning:
+  Diffs are sent to Claude AI. Do NOT review commits containing:
+  - API keys, secrets, credentials
+  - Sensitive business logic or data
+  - Private/confidential information
+EOF
+}
+
+log() {
+  if [ "${QUIET:-0}" -ne 1 ]; then
+    echo -e "${BLUE}[review]${NC} $*" >&2
+  fi
+}
+
+error() {
+  echo -e "${RED}Error:${NC} $*" >&2
+  exit 1
+}
+
+warn() {
+  echo -e "${YELLOW}Warning:${NC} $*" >&2
+}
+
+validate_environment() {
+  # Check if in git repository
+  if ! git rev-parse --git-dir > /dev/null 2>&1; then
+    error "Not a git repository. Run this command inside a git repo."
+  fi
+
+  # Check if Claude CLI is installed
+  if ! command -v claude &> /dev/null; then
+    error "Claude CLI not found. Install from: https://claude.ai/download"
+  fi
+
+  log "Environment validated ✓"
+}
+
+validate_commit_history() {
+  local min_commits=${1:-2}
+  local commit_count=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+
+  if [ "$commit_count" -lt "$min_commits" ]; then
+    error "Need at least ${min_commits} commits to review. Found: ${commit_count}\nMake more commits first."
+  fi
+}
+
+get_diff() {
+  local diff_target="$1"
+  local diff_output=""
+
+  # Prepare exclusion patterns
+  local exclude_args=""
+  if [ -n "$SKIP_PATTERNS" ]; then
+    IFS='|' read -ra PATTERNS <<< "$SKIP_PATTERNS"
+    for pattern in "${PATTERNS[@]}"; do
+      exclude_args="$exclude_args ':(exclude)${pattern}'"
+    done
+  fi
+
+  if [ "$diff_target" = "--staged" ]; then
+    log "Getting staged changes..."
+    diff_output=$(eval git diff --cached -- . $exclude_args)
+  elif [ -z "$diff_target" ]; then
+    validate_commit_history 2
+    log "Getting diff between HEAD~1 and HEAD..."
+    diff_output=$(eval git diff HEAD~1..HEAD -- . $exclude_args)
+  else
+    log "Getting diff for: $diff_target..."
+    # Check if it's a commit range or single reference
+    if [[ "$diff_target" == *".."* ]]; then
+      diff_output=$(eval git diff "$diff_target" -- . $exclude_args)
+    else
+      # Single commit or branch - compare against it
+      diff_output=$(eval git diff "${diff_target}..HEAD" -- . $exclude_args)
+    fi
+  fi
+
+  echo "$diff_output"
+}
+
+check_diff_size() {
+  local diff="$1"
+  local diff_size=${#diff}
+  local diff_kb=$((diff_size / 1024))
+
+  log "Diff size: ${diff_kb}KB"
+
+  if [ "$diff_size" -gt "$MAX_DIFF_SIZE" ]; then
+    warn "Large diff (${diff_kb}KB). Review quality may be lower for diffs >100KB."
+    warn "Consider reviewing smaller commit ranges or using --staged."
+
+    if [ -t 0 ]; then  # Only prompt if interactive
+      read -p "Continue anyway? (y/n) " -n 1 -r >&2
+      echo >&2
+      [[ ! $REPLY =~ ^[Yy]$ ]] && exit 0
+    fi
+  fi
+}
+
+get_review_prompt() {
+  cat << 'EOF'
+You are a senior software engineer performing a code review.
+
+Review the following git diff between commits.
+
+Focus on:
+- coding standards
+- potential bugs or edge cases
+- best practices not followed
+- readability and maintainability
+- performance issues (if applicable)
+- security vulnerabilities
+EOF
+
+  if [ -n "$CUSTOM_RULES" ]; then
+    echo ""
+    echo "Additional focus areas:"
+    echo "- $CUSTOM_RULES"
+  fi
+
+  cat << 'EOF'
+
+Rules:
+- Be concise but specific
+- Reference file names and line numbers when possible
+- Do NOT suggest large refactors unless necessary
+- Do NOT repeat what the diff already clearly shows
+- Only flag issues that actually matter
+
+Return your response in this format:
+
+## 🚨 High-risk issues
+(List only issues that could cause bugs, crashes, security problems, or data corruption)
+
+## ⚠️ Improvements
+(Suggestions that improve robustness, clarity, or maintainability)
+
+## 🎨 Style & consistency
+(Coding style, naming, formatting, and consistency issues)
+
+## ✅ What looks good
+(Call out good practices or solid decisions)
+
+Git diff:
+EOF
+}
+
+send_to_claude() {
+  local diff="$1"
+  local prompt=$(get_review_prompt)
+
+  log "Sending to Claude Code (this may take 10-30 seconds)..."
+
+  if ! echo "$diff" | claude "$prompt" 2>/dev/null; then
+    error "Claude CLI failed. Check:\n  - Authentication: claude auth\n  - Network connection\n  - API rate limits"
+  fi
+}
+
+# Parse arguments
+DRY_RUN=0
+QUIET=0
+DIFF_TARGET=""
+OUTPUT_FORMAT="text"
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -h|--help)
+      show_usage
+      exit 0
+      ;;
+    -v|--version)
+      echo "review_claude_code v${VERSION}"
+      exit 0
+      ;;
+    -s|--staged)
+      DIFF_TARGET="--staged"
+      shift
+      ;;
+    -d|--dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -q|--quiet)
+      QUIET=1
+      shift
+      ;;
+    --no-cache)
+      # Placeholder for future caching feature
+      shift
+      ;;
+    --config=*)
+      CONFIG_FILE="${1#*=}"
+      shift
+      ;;
+    --format=*)
+      OUTPUT_FORMAT="${1#*=}"
+      shift
+      ;;
+    -*)
+      error "Unknown option: $1\nRun 'review_claude_code --help' for usage."
+      ;;
+    *)
+      DIFF_TARGET="$1"
+      shift
+      ;;
+  esac
+done
+
+# Main execution
+main() {
+  validate_environment
+
+  # Get the diff
+  DIFF=$(get_diff "$DIFF_TARGET")
+
+  # Check if diff is empty
+  if [ -z "$DIFF" ]; then
+    if [ "$DIFF_TARGET" = "--staged" ]; then
+      log "No staged changes found."
+    else
+      log "No diff found between specified commits."
+    fi
+    exit 0
+  fi
+
+  # Check diff size
+  check_diff_size "$DIFF"
+
+  # Dry run mode
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "Dry run mode - showing diff preview:"
+    echo ""
+    echo "$DIFF"
+    echo ""
+    log "Would send ${#DIFF} bytes to Claude"
+    exit 0
+  fi
+
+  # Send to Claude
+  send_to_claude "$DIFF"
+
+  log "Review complete ✓"
+}
+
+main
