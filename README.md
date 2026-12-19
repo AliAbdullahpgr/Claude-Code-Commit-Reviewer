@@ -70,7 +70,7 @@ which claude
 
 ```bash
 # Clone or download this repo
-git clone https://github.com/yourusername/reviewer.git
+git clone https://github.com/AliAbdullahpgr/Claude-Code-Commit-Reviewer.git
 cd reviewer
 
 # Run installer
