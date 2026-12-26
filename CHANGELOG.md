@@ -12,6 +12,7 @@ All notable changes to the Claude Code Review Tool will be documented in this fi
 
 ### Fixed
 - `--config=FILE` was parsed after the config file had already been loaded
+- `SKIP_PATTERNS=""` no longer aborts on Bash 4.3 and earlier when expanding an empty exclusion list under `set -u`
 
 ## [2.0.0] - 2026-01-24
 
