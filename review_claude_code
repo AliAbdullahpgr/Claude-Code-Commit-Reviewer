@@ -124,21 +124,31 @@ get_diff() {
     done
   fi
 
+  # Empty arrays expand as unbound under `set -u` on Bash 4.3 and earlier
+  # (including macOS Bash 3.2). Guard every git diff invocation.
+  run_git_diff() {
+    if [ "${#exclude_args[@]}" -gt 0 ]; then
+      git diff "$@" -- . "${exclude_args[@]}"
+    else
+      git diff "$@" -- .
+    fi
+  }
+
   if [ "$diff_target" = "--staged" ]; then
     log "Getting staged changes..."
-    git diff --cached -- . "${exclude_args[@]}"
+    run_git_diff --cached
   elif [ -z "$diff_target" ]; then
     validate_commit_history 2
     log "Getting diff between HEAD~1 and HEAD..."
-    git diff HEAD~1..HEAD -- . "${exclude_args[@]}"
+    run_git_diff HEAD~1..HEAD
   else
     log "Getting diff for: $diff_target..."
     # Check if it's a commit range or single reference
     if [[ "$diff_target" == *".."* ]]; then
-      git diff "$diff_target" -- . "${exclude_args[@]}"
+      run_git_diff "$diff_target"
     else
       # Single commit or branch - compare against it
-      git diff "${diff_target}..HEAD" -- . "${exclude_args[@]}"
+      run_git_diff "${diff_target}..HEAD"
     fi
   fi
 }
