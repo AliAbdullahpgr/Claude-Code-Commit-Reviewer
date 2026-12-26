@@ -7,24 +7,29 @@
 # cp hooks/pre-push.example .git/hooks/pre-push
 # chmod +x .git/hooks/pre-push
 
-set -e
+set -euo pipefail
 
 echo "Running pre-push code review..."
 
-# Get the commits we're about to push
-REMOTE="$1"
-URL="$2"
+# Git passes the remote name and URL; this hook reviews the refs on stdin.
+# shellcheck disable=SC2034
+REMOTE="${1:-}"
+# shellcheck disable=SC2034
+URL="${2:-}"
 
 # Read from stdin (commit info)
-while read local_ref local_sha remote_ref remote_sha
+while read -r local_ref local_sha remote_ref remote_sha
 do
+  # Unused ref names are part of the pre-push stdin contract.
+  : "${local_ref}" "${remote_ref}"
+
   if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
     # Branch deletion, skip
     continue
   fi
 
   if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
-    # New branch, review all commits
+    # New branch, review all commits reachable from the local tip
     RANGE="$local_sha"
   else
     # Existing branch, review new commits
@@ -38,7 +43,7 @@ do
     echo ""
     echo "Review completed. Check output above."
     echo ""
-    read -p "Push anyway? (y/n) " -n 1 -r
+    read -r -p "Push anyway? (y/n) " -n 1 -r
     echo
     if [[ ! $REPLY =~ ^[Yy]$ ]]; then
       echo "Push cancelled."

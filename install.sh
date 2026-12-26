@@ -7,6 +7,8 @@ BLUE='\033[0;34m'
 RED='\033[0;31m'
 NC='\033[0m'
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 echo -e "${BLUE}Claude Code Review Tool - Installer${NC}"
 echo ""
 
@@ -15,7 +17,7 @@ if ! command -v claude &> /dev/null; then
   echo -e "${RED}Warning:${NC} Claude CLI not found"
   echo "Install from: https://claude.ai/download"
   echo ""
-  read -p "Continue installation anyway? (y/n) " -n 1 -r
+  read -r -p "Continue installation anyway? (y/n) " -n 1 -r
   echo
   [[ ! $REPLY =~ ^[Yy]$ ]] && exit 0
 fi
@@ -33,7 +35,7 @@ fi
 
 # Copy script
 echo "Installing to: $INSTALL_DIR"
-cp review_claude_code "$INSTALL_DIR/"
+cp "$SCRIPT_DIR/review_claude_code" "$INSTALL_DIR/"
 chmod +x "$INSTALL_DIR/review_claude_code"
 
 echo -e "${GREEN}✓${NC} Installed successfully!"
@@ -51,7 +53,7 @@ else
 fi
 
 # Offer to create sample config
-read -p "Create sample .reviewrc config in home directory? (y/n) " -n 1 -r
+read -r -p "Create sample .reviewrc config in home directory? (y/n) " -n 1 -r
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
   cat > "$HOME/.reviewrc" << 'EOF'
