@@ -7,7 +7,6 @@ VERSION="2.0.0"
 # Colors
 RED='\033[0;31m'
 YELLOW='\033[1;33m'
-GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
@@ -16,11 +15,6 @@ MAX_DIFF_SIZE=${REVIEW_MAX_DIFF_SIZE:-100000}
 CONFIG_FILE="${REVIEW_CONFIG_FILE:-.reviewrc}"
 CUSTOM_RULES=""
 SKIP_PATTERNS="*.lock|package-lock.json|yarn.lock|pnpm-lock.yaml|*.min.js|*.min.css|dist/*|build/*|coverage/*"
-
-# Load config if exists
-if [ -f "$CONFIG_FILE" ]; then
-  source "$CONFIG_FILE"
-fi
 
 # Functions
 show_usage() {
@@ -77,6 +71,21 @@ warn() {
   echo -e "${YELLOW}Warning:${NC} $*" >&2
 }
 
+load_config() {
+  local config_path="$CONFIG_FILE"
+
+  # Prefer an explicit --config / REVIEW_CONFIG_FILE path. Otherwise load
+  # ./.reviewrc, then fall back to ~/.reviewrc to match the help text.
+  if [ ! -f "$config_path" ] && [ "$CONFIG_FILE" = ".reviewrc" ] && [ -z "${REVIEW_CONFIG_FILE:-}" ] && [ -f "$HOME/.reviewrc" ]; then
+    config_path="$HOME/.reviewrc"
+  fi
+
+  if [ -f "$config_path" ]; then
+    # shellcheck source=/dev/null
+    source "$config_path"
+  fi
+}
+
 validate_environment() {
   # Check if in git repository
   if ! git rev-parse --git-dir > /dev/null 2>&1; then
@@ -93,7 +102,8 @@ validate_environment() {
 
 validate_commit_history() {
   local min_commits=${1:-2}
-  local commit_count=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+  local commit_count
+  commit_count=$(git rev-list --count HEAD 2>/dev/null || echo 0)
 
   if [ "$commit_count" -lt "$min_commits" ]; then
     error "Need at least ${min_commits} commits to review. Found: ${commit_count}\nMake more commits first."
@@ -102,36 +112,35 @@ validate_commit_history() {
 
 get_diff() {
   local diff_target="$1"
-  local diff_output=""
+  local pattern
+  local -a exclude_args=()
 
-  # Prepare exclusion patterns
-  local exclude_args=""
   if [ -n "$SKIP_PATTERNS" ]; then
     IFS='|' read -ra PATTERNS <<< "$SKIP_PATTERNS"
     for pattern in "${PATTERNS[@]}"; do
-      exclude_args="$exclude_args ':(exclude)${pattern}'"
+      if [ -n "$pattern" ]; then
+        exclude_args+=(":(exclude)${pattern}")
+      fi
     done
   fi
 
   if [ "$diff_target" = "--staged" ]; then
     log "Getting staged changes..."
-    diff_output=$(eval git diff --cached -- . $exclude_args)
+    git diff --cached -- . "${exclude_args[@]}"
   elif [ -z "$diff_target" ]; then
     validate_commit_history 2
     log "Getting diff between HEAD~1 and HEAD..."
-    diff_output=$(eval git diff HEAD~1..HEAD -- . $exclude_args)
+    git diff HEAD~1..HEAD -- . "${exclude_args[@]}"
   else
     log "Getting diff for: $diff_target..."
     # Check if it's a commit range or single reference
     if [[ "$diff_target" == *".."* ]]; then
-      diff_output=$(eval git diff "$diff_target" -- . $exclude_args)
+      git diff "$diff_target" -- . "${exclude_args[@]}"
     else
       # Single commit or branch - compare against it
-      diff_output=$(eval git diff "${diff_target}..HEAD" -- . $exclude_args)
+      git diff "${diff_target}..HEAD" -- . "${exclude_args[@]}"
     fi
   fi
-
-  echo "$diff_output"
 }
 
 check_diff_size() {
@@ -146,7 +155,7 @@ check_diff_size() {
     warn "Consider reviewing smaller commit ranges or using --staged."
 
     if [ -t 0 ]; then  # Only prompt if interactive
-      read -p "Continue anyway? (y/n) " -n 1 -r >&2
+      read -r -p "Continue anyway? (y/n) " -n 1 -r >&2
       echo >&2
       [[ ! $REPLY =~ ^[Yy]$ ]] && exit 0
     fi
@@ -203,12 +212,14 @@ EOF
 
 send_to_claude() {
   local diff="$1"
-  local prompt=$(get_review_prompt)
+  local prompt
+  prompt=$(get_review_prompt)
 
   log "Sending to Claude Code (this may take 10-30 seconds)..."
 
-  if ! echo "$diff" | claude "$prompt" 2>/dev/null; then
-    error "Claude CLI failed. Check:\n  - Authentication: claude auth\n  - Network connection\n  - API rate limits"
+  # -p/--print keeps Claude Code non-interactive so the review can be piped.
+  if ! printf '%s\n' "$diff" | claude -p "$prompt"; then
+    error "Claude CLI failed. Check:\n  - Authentication: claude auth login\n  - Network connection\n  - API rate limits"
   fi
 }
 
@@ -261,6 +272,12 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Load config after flags so --config=FILE takes effect.
+load_config
+
+# OUTPUT_FORMAT is accepted for CLI compatibility; reviews are printed as text.
+: "${OUTPUT_FORMAT}"
 
 # Main execution
 main() {

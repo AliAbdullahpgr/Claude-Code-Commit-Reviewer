@@ -2,6 +2,17 @@
 
 All notable changes to the Claude Code Review Tool will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Load `.reviewrc` after command-line flags so `--config=FILE` takes effect
+- Fall back to `~/.reviewrc` when no local `.reviewrc` is present
+- Invoke Claude Code with `claude -p` so reviews run non-interactively
+- Resolve `review_claude_code` from the installer directory instead of the current working directory
+
+### Fixed
+- `--config=FILE` was parsed after the config file had already been loaded
+
 ## [2.0.0] - 2026-01-24
 
 ### Added

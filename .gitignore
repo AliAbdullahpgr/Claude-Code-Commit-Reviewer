@@ -1,0 +1,15 @@
+# Local review configuration
+.reviewrc
+
+# Editor and OS files
+*~
+*.swp
+*.swo
+.DS_Store
+.idea/
+.vscode/
+
+# Scratch and backup files
+*.bak
+*.tmp
+*.orig

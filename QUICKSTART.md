@@ -13,11 +13,12 @@ Get up and running with Claude Code Review Tool in 5 minutes.
 # Check if already installed
 which claude
 
-# If not found, install from:
-# https://claude.ai/download
+# If not found, install Claude Code:
+# https://code.claude.com/docs/en/setup
+# curl -fsSL https://claude.ai/install.sh | bash
 
 # After installing, authenticate:
-claude auth
+claude auth login
 ```
 
 ## Installation
@@ -26,8 +27,8 @@ claude auth
 
 ```bash
 # Clone the repo
-git clone https://github.com/yourusername/reviewer.git
-cd reviewer
+git clone https://github.com/AliAbdullahpgr/Claude-Code-Commit-Reviewer.git
+cd Claude-Code-Commit-Reviewer
 
 # Run installer
 ./install.sh
@@ -116,7 +117,7 @@ git commit -m "Initial commit"
 ```bash
 # Install Claude CLI first
 # Then authenticate:
-claude auth
+claude auth login
 ```
 
 ### "Error: Need at least 2 commits"
